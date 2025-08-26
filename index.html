@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Inventario — Ingresos + Finalizar semana + Fecha en Stock + Tooltip e Impresión</title>
+  <link href="https://cdn.jsdelivr.net/npm/tailwindcss@3.4.13/dist/tailwind.min.css" rel="stylesheet">
+  <style>
+    :root { --colw-client: 48px; --colw-st: 72px; }
+    .brand-card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;margin-bottom:.75rem;overflow:hidden}
+    .brand-header{display:flex;align-items:center;justify-content:space-between;gap:.75rem;padding:.6rem .8rem;cursor:pointer;background:#f8fafc}
+    .brand-title{font-weight:700;letter-spacing:.01em;font-size:1rem}
+    .chev{transition:transform .2s ease}
+    .brand-card.open .chev{transform:rotate(90deg)}
+    .brand-content{display:none;border-top:1px solid #e5e7eb}
+    .brand-card.open .brand-content{display:block}
+    .table-wrap{max-height:60vh;overflow:auto}
+    .group-title{font-weight:700;color:#334155;font-size:.85rem;margin:.5rem 0 .25rem}
+
+    table{border-collapse:collapse;width:max-content;min-width:calc(160px + var(--colw-client)*20 + var(--colw-st)*2)}
+    thead th{position:sticky;top:0;background:#f8fafc;z-index:1}
+
+    th, td{border:1px solid #e2e8f0;padding:.22rem;vertical-align:middle}
+    tbody tr:nth-child(odd) td{background:#fcfcfd}
+
+    col.col-label{width:160px}
+    col.col-client{width:var(--colw-client)}
+    col.col-st{width:var(--colw-st)}
+
+    th.st, td.st {background:#f5f7fb}
+    th.tl, td.tl {background:#eef6ff}
+
+    input.input{width:100%;border:none;border-radius:4px;padding:.12rem .2rem;font-size:.68rem;-moz-appearance:textfield;background:#fff}
+    input.input:focus{outline:1px solid #94a3b8}
+    input.result{background:#f8fafc}
+    input.input::-webkit-outer-spin-button,
+    input.input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
+    body{font-size:.75rem}
+    .print-header{display:none}
+    @media print{
+      body{background:#fff;font-size:.65rem;margin-top:72px}
+      .no-print{display:none}
+      .brand-card{break-inside:avoid}
+      .brand-header{background:#fff;border-bottom:1px solid #e5e7eb}
+      .print-header{display:block;position:fixed;top:0;left:0;right:0;background:#fff;border-bottom:1px solid #e5e7eb;padding:8px 12px}
+      thead th{position:static}
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-slate-50 text-slate-900">
+  <div class="print-header">
+    <div class="flex items-center justify-between text-sm">
+      <div class="flex items-center gap-3">
+        <strong>Inventario</strong> — Acordeón por proveedor
+        <span class="text-slate-500">Última finalización: <span id="lastFinalizePrint">—</span></span>
+      </div>
+      <div>Fecha: <span id="printDate"></span></div>
+    </div>
+  </div>
+
+  <header class="no-print sticky top-0 z-20 border-b border-slate-200 bg-white/80 backdrop-blur">
+    <div class="mx-auto flex max-w-[1900px] items-center justify-between gap-3 px-3 py-2">
+      <h1 class="text-base font-semibold">Inventario — Menú por proveedor</h1>
+      <div class="flex items-center gap-2 text-xs">
+        <button id="printBtn" class="rounded border border-slate-200 bg-white px-2 py-1">Imprimir</button>
+        <button id="ingresosBtn" class="rounded border border-blue-200 bg-blue-50 px-2 py-1 text-blue-700">Ingresos</button>
+        <button id="finalizarBtn" class="rounded border border-emerald-200 bg-emerald-50 px-2 py-1 text-emerald-700">Finalizar semana</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="mx-auto w-full max-w-[1900px] px-3 py-4">
+    <section class="mb-2 rounded border border-slate-200 bg-white p-2 text-sm flex flex-wrap items-center justify-between gap-2">
+      <div class="font-semibold">Clientes: 20 (acordeón; solo uno abierto)</div>
+      <div class="text-slate-500">Hoy: <span id="hoy"></span></div>
+    </section>
+
+    <section id="brands" class="flex flex-col gap-3"></section>
+  </main>
+
+  <div id="ingActionBar" class="no-print hidden fixed top-14 left-1/2 -translate-x-1/2 z-30">
+    <div class="rounded-xl bg-white shadow border px-3 py-2 text-xs flex items-center gap-2">
+      <span class="font-semibold">Modo ingresos</span>
+      <button id="applyIngresosBtn" class="rounded bg-blue-600 text-white px-2 py-1">Aplicar ingresos</button>
+      <button id="cancelIngresosBtn" class="rounded bg-slate-100 text-slate-700 px-2 py-1">Cancelar</button>
+    </div>
+  </div>
+
+  <footer class="no-print border-t bg-white py-3 text-center text-slate-500 text-xs">
+    © <span id="year"></span> Panel de Inventario
+  </footer>
+
+  <script>
+    // ===== Notificación (toast) =====
+    function notify(message, type = 'success') {
+      const palette = { success:'bg-emerald-600', info:'bg-slate-700', warning:'bg-amber-600', error:'bg-red-600' };
+      const wrap = document.createElement('div');
+      wrap.className = 'fixed top-3 left-1/2 -translate-x-1/2 z-50';
+      wrap.setAttribute('role','status'); wrap.setAttribute('aria-live','polite');
+      const box = document.createElement('div');
+      box.className = `text-white ${palette[type]||palette.success} shadow-lg rounded-xl px-4 py-2 text-sm flex items-center gap-3`;
+      box.innerHTML = `<span>${message}</span><button aria-label="Cerrar" class="ml-2 rounded bg-white/15 px-2 py-1 hover:bg-white/25">✕</button>`;
+      wrap.appendChild(box); document.body.appendChild(wrap);
+      const close = () => { box.classList.add('opacity-0','transition','duration-300'); setTimeout(() => wrap.remove(), 300); };
+      box.querySelector('button').addEventListener('click', close);
+      setTimeout(close, 4000);
+    }
+
+    const CLIENTES = [
+      'Pato','Pache','La Huerta','Los 3 Pibes','La Fiambreria','Rockolate','Ghio','Districentro','FLB Vero','FLB Los 3','Creambury','HK880','HK Rioja','Campos','Mercadia','La Sandro','Gloria','LR SM','LR Oronio','LR Funes'
+    ];
+
+    const data = [
+      {brand:'DIMAX', groups:[
+        {name:'1k', items:['Premezcla','Fecula','Almidon','Harina']},
+        {name:'Otros', items:['','','','','']}
+      ]},
+      {brand:'NAQUET', groups:[{name:'', items:['Clásicos','Queso','Cebolla','Semilla','Palmeritas','Hojaldritas']}]},
+      {brand:'CARILÓ', groups:[{name:'', items:['Con sal','Sin sal','Dulce','Light']}]},
+      {brand:'CEREALKO', groups:[
+        {name:'Nachos', items:['250g','200g','150g','90g','Multicereal','Jalapeño','Ketchup','Queso','Ahumados','Ketzal']},
+        {name:'Macrobioticas', items:['Con sal','Sin sal','Dulce']},
+        {name:'Arrocitas', items:['Con sal','Sin sal','Dulce','3 cereales']},
+        {name:'Mini Arrocitas', items:['Caramel','Finas Hierbas','Queso','Chocolate','Frutilla']},
+      ]},
+      {brand:'GOOD SHOW', groups:[{name:'', items:['1102','1103','1105','1107','1108','1109','1110','1111','1123','1160','143','709']}]},
+      {brand:'DELUXE', groups:[
+        {name:'Snacks', items:['Verdeo','Queso','Jamón']},
+        {name:'Bañadas', items:['Frutilla','Ddl','Chocolate','Limon','Blanco']},
+        {name:'Displays', items:['Ddl','Limon','Mani','Blanco']},
+      ]},
+      {brand:'OROX', groups:[{name:'200', items:['Tradicional','Espinaca','Morrón']},{name:'400', items:['Tradicional','Espinaca','Morrón']}]},
+      {brand:'RÉBORA', groups:[
+        {name:'Nidos', items:['N1','N2','N3','Nido Espinaca','Nido Morrón']},
+        {name:'Moños', items:['Moño huevo','Moño Espinaca','Mostachole']},
+        {name:'Soperos', items:['Anillito','Estrellita','Ave maria','Munición','Semillas']},
+        {name:'Otros', items:['','','']}
+      ]},
+      {brand:'100 DUCADOS', groups:[{name:'', items:['Limon','Naranja','Manzana','Chocolate','Galés','Vainilla','Ddl Relleno','Ddl Gotas','Marroc','Frutos del bosque']}]},
+      {brand:'NEOSOL', groups:[
+        {name:'', items:['Neox','Baguetines Jamón','Baguetines Pizza','Baguetines Queso','Neolitas Jamón','Neolitas Queso','Neolitas Pizza']},
+        {name:'Otros', items:['','','']}
+      ]},
+      {brand:'BANDEJA DE PALMERITAS', groups:[{name:'', items:['Chica','Grande']}]}
+    ];
+
+    const brandsEl = document.getElementById('brands');
+
+    function computeTotal(stockEl, debits, totalEl){
+      const s = parseFloat(stockEl.value || 0);
+      let sum = 0;
+      debits.forEach(d => { sum += parseFloat(d.value || 0); });
+      const r = Math.max(s - sum, 0);
+      totalEl.value = Number.isFinite(r) ? r : '';
+    }
+
+    function makeTableHeader(){
+      const thead = document.createElement('thead');
+      const tr = document.createElement('tr');
+
+      const th0 = document.createElement('th'); th0.textContent = 'Producto';
+      tr.appendChild(th0);
+
+      CLIENTES.forEach(name => {
+        const th = document.createElement('th'); th.textContent = name; th.className='text-center';
+        tr.appendChild(th);
+      });
+
+      const thStock = document.createElement('th');
+      thStock.className='text-center st';
+      thStock.innerHTML = '<div class="flex flex-col items-center leading-tight"><span>Stock</span><span class="stock-date text-[10px] text-slate-500"></span></div>';
+      thStock.setAttribute('id','stockTh');
+      tr.appendChild(thStock);
+
+      const thTotal = document.createElement('th'); thTotal.textContent = 'Total'; thTotal.className='text-center tl';
+      tr.appendChild(thTotal);
+
+      thead.appendChild(tr);
+      return thead;
+    }
+
+    function makeColGroup(){
+      const colgroup = document.createElement('colgroup');
+      const colLabel = document.createElement('col'); colLabel.className='col-label'; colgroup.appendChild(colLabel);
+      CLIENTES.forEach(()=>{ const c=document.createElement('col'); c.className='col-client'; colgroup.appendChild(c); });
+      const colStock = document.createElement('col'); colStock.className='col-st'; colgroup.appendChild(colStock);
+      const colTotal = document.createElement('col'); colTotal.className='col-st'; colgroup.appendChild(colTotal);
+      return colgroup;
+    }
+
+    function makeTableForBrand(groups){
+      const wrap = document.createElement('div');
+      wrap.className = 'table-wrap';
+      const table = document.createElement('table');
+      table.appendChild(makeColGroup());
+      table.appendChild(makeTableHeader());
+      const tbody = document.createElement('tbody');
+
+      groups.forEach(({name, items}) => {
+        const isOtrosGroup = (name && name.trim().toLowerCase() === 'otros');
+
+        if(name){
+          const trGroup = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = 1 + CLIENTES.length + 2;
+          td.textContent = name || '';
+          td.className = 'group-title';
+          trGroup.appendChild(td);
+          tbody.appendChild(trGroup);
+        }
+
+        items.forEach(labelText => {
+          const tr = document.createElement('tr');
+
+          // Etiqueta editable si es grupo "Otros"
+          const tdLabel = document.createElement('td');
+          if(isOtrosGroup){
+            const labelInput = document.createElement('input');
+            labelInput.type = 'text';
+            labelInput.className = 'input';
+            labelInput.placeholder = 'Producto';
+            labelInput.value = labelText || '';
+            tdLabel.appendChild(labelInput);
+          } else {
+            tdLabel.textContent = labelText;
+          }
+          tr.appendChild(tdLabel);
+
+          const debits = [];
+          CLIENTES.forEach(() => {
+            const d = document.createElement('input'); d.className='input'; d.type='number'; d.min='0'; d.step='1';
+            debits.push(d);
+            const td = document.createElement('td'); td.appendChild(d); tr.appendChild(td);
+          });
+
+          const stock = document.createElement('input');
+          stock.className = 'input'; stock.type = 'number'; stock.min = '0'; stock.step = '1';
+          const tdStock = document.createElement('td'); tdStock.className='st'; tdStock.appendChild(stock); tr.appendChild(tdStock);
+
+          const total = document.createElement('input');
+          total.className = 'input result'; total.type = 'number'; total.readOnly = true;
+          const tdTotal = document.createElement('td'); tdTotal.className='tl'; tdTotal.appendChild(total); tr.appendChild(tdTotal);
+
+          const recalc = () => computeTotal(stock, debits, total);
+          stock.addEventListener('input', recalc);
+          debits.forEach(d => d.addEventListener('input', recalc));
+
+          tbody.appendChild(tr);
+        });
+      });
+
+      table.appendChild(tbody);
+      return wrap.appendChild(table), wrap;
+    }
+
+    function render(){
+      brandsEl.innerHTML = '';
+
+      data.forEach(({brand, groups}, idx) => {
+        const card = document.createElement('section');
+        card.className = 'brand-card';
+
+        const header = document.createElement('div');
+        header.className = 'brand-header';
+        header.setAttribute('role','button');
+        header.setAttribute('aria-expanded','false');
+
+        const title = document.createElement('h2');
+        title.className = 'brand-title';
+        title.textContent = brand;
+
+        const chev = document.createElement('span');
+        chev.className = 'chev text-slate-500';
+        chev.textContent = '▶';
+
+        header.appendChild(title);
+        header.appendChild(chev);
+
+        const content = document.createElement('div');
+        content.className = 'brand-content';
+        content.appendChild(makeTableForBrand(groups));
+
+        header.addEventListener('click', () => {
+          document.querySelectorAll('.brand-card.open').forEach(el => {
+            if(el !== card){ el.classList.remove('open'); el.querySelector('.brand-header').setAttribute('aria-expanded','false'); }
+          });
+          const isOpen = card.classList.toggle('open');
+          header.setAttribute('aria-expanded', String(isOpen));
+        });
+
+        card.appendChild(header);
+        card.appendChild(content);
+        brandsEl.appendChild(card);
+
+        if(idx === 0){
+          card.classList.add('open');
+          header.setAttribute('aria-expanded','true');
+        }
+      });
+
+      updateStockDateHeaders();
+    }
+
+    // ===== Fecha de última finalización =====
+    function getLastFinalizeDate(){ return localStorage.getItem('lastFinalizeDate') || ''; }
+    function setLastFinalizeDate(str){ localStorage.setItem('lastFinalizeDate', str); }
+    function updateStockDateHeaders(){
+      const saved = getLastFinalizeDate();
+      // fecha visible en th
+      document.querySelectorAll('.stock-date').forEach(span => span.textContent = saved ? saved : '');
+      // tooltip en "Stock"
+      document.querySelectorAll('th.st').forEach(th => {
+        const t = saved ? `Última finalización: ${saved}` : 'Sin fecha registrada';
+        th.title = t;
+      });
+      // encabezado de impresión
+      const printSpan = document.getElementById('lastFinalizePrint');
+      if(printSpan) printSpan.textContent = saved || '—';
+    }
+
+    // ===== Ingresos =====
+    let ING_MODE = false;
+    function toggleIngresosColumn(enable){
+      document.querySelectorAll('table').forEach(table => {
+        const theadRow = table.querySelector('thead tr');
+        const colgroup = table.querySelector('colgroup');
+        const tbody = table.querySelector('tbody');
+
+        if(enable){
+          const cols = colgroup.querySelectorAll('col');
+          const stockCol = cols[1 + CLIENTES.length];
+          const ingCol = document.createElement('col'); ingCol.className = 'col-st';
+          colgroup.insertBefore(ingCol, stockCol);
+
+          const ths = theadRow.querySelectorAll('th');
+          const thStock = ths[1 + CLIENTES.length];
+          const thIng = document.createElement('th');
+          thIng.textContent = 'Ingresos'; thIng.className = 'text-center';
+          theadRow.insertBefore(thIng, thStock);
+
+          tbody.querySelectorAll('tr').forEach(tr => {
+            const tds = tr.querySelectorAll('td');
+            if(!tds.length) return;
+            const isGroup = tds.length === 1 && tds[0].colSpan;
+            if(isGroup) return;
+            const tdStock = tr.querySelector('td.st'); if(!tdStock) return;
+            const tdIng = document.createElement('td');
+            const inp = document.createElement('input'); inp.type='number'; inp.min='0'; inp.step='1'; inp.className='input';
+            tdIng.appendChild(inp); tr.insertBefore(tdIng, tdStock);
+          });
+        } else {
+          const cols = colgroup.querySelectorAll('col');
+          const ingColIndex = 1 + CLIENTES.length;
+          const ingCol = cols[ingColIndex]; if(ingCol) ingCol.remove();
+
+          const ths = theadRow.querySelectorAll('th');
+          const thIng = ths[1 + CLIENTES.length];
+          if(thIng && thIng.textContent.trim().toLowerCase() === 'ingresos') thIng.remove();
+
+          tbody.querySelectorAll('tr').forEach(tr => {
+            const tds = tr.querySelectorAll('td');
+            if(!tds.length) return;
+            const isGroup = tds.length === 1 && tds[0].colSpan;
+            if(isGroup) return;
+            const tdStock = tr.querySelector('td.st'); if(!tdStock) return;
+            const candidate = tdStock.previousElementSibling;
+            if(candidate && candidate.querySelector('input') && !candidate.classList.contains('st') && !candidate.classList.contains('tl')){
+              candidate.remove();
+            }
+          });
+        }
+      });
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      document.getElementById('year').textContent = new Date().getFullYear();
+      const d = new Date();
+      const fechaStr = d.toLocaleDateString('es-AR', {year:'numeric', month:'short', day:'numeric'});
+      document.getElementById('hoy').textContent = fechaStr;
+      document.getElementById('printDate').textContent = fechaStr;
+
+      render();
+
+      document.getElementById('printBtn').addEventListener('click', () => window.print());
+
+      // Finalizar semana
+      document.getElementById('finalizarBtn').addEventListener('click', () => {
+        const ok = confirm('¿Seguro que querés finalizar la semana? Se borrarán los datos y se moverán los valores de Final a Stock.');
+        if (!ok) { notify('Acción cancelada.', 'info'); return; }
+
+        document.querySelectorAll('table tbody tr').forEach(tr => {
+          const finalCell = tr.querySelector('td.tl input');
+          const stockCell = tr.querySelector('td.st input');
+          if (!finalCell || !stockCell) return;
+          const inputs = tr.querySelectorAll('td input');
+          inputs.forEach(inp => { if (inp !== finalCell && !inp.readOnly) inp.value = ''; });
+          stockCell.value = finalCell.value || '';
+          finalCell.value = '';
+        });
+
+        const ahora = new Date();
+        const fechaHora = ahora.toLocaleString('es-AR',{year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit'});
+        const fechaSolo = ahora.toLocaleDateString('es-AR',{year:'numeric', month:'2-digit', day:'2-digit'});
+        setLastFinalizeDate(fechaSolo);
+        updateStockDateHeaders();
+        notify(`Semana finalizada el ${fechaHora}. Datos borrados y Final → Stock aplicado.`, 'success');
+      });
+
+      // Ingresos
+      document.getElementById('ingresosBtn').addEventListener('click', () => {
+        if(ING_MODE) return;
+        ING_MODE = true; toggleIngresosColumn(true);
+        document.getElementById('ingActionBar').classList.remove('hidden');
+        notify('Modo ingresos activado. Cargá cantidades y luego “Aplicar ingresos”.', 'info');
+      });
+      document.getElementById('cancelIngresosBtn').addEventListener('click', () => {
+        if(!ING_MODE) return;
+        ING_MODE = false; toggleIngresosColumn(false);
+        document.getElementById('ingActionBar').classList.add('hidden');
+        notify('Ingresos cancelados. No se realizaron cambios.', 'info');
+      });
+      document.getElementById('applyIngresosBtn').addEventListener('click', () => {
+        if(!ING_MODE) return;
+        document.querySelectorAll('table tbody tr').forEach(tr => {
+          const tdStock = tr.querySelector('td.st');
+          const tdFinal = tr.querySelector('td.tl');
+          if(!tdStock || !tdFinal) return;
+          const stockInput = tdStock.querySelector('input');
+          const ingCell = tdStock.previousElementSibling;
+          const ingInput = ingCell ? ingCell.querySelector('input') : null;
+          if(!ingInput) return;
+          const add = parseFloat(ingInput.value || 0);
+          if(add > 0){
+            const prev = parseFloat(stockInput.value || 0);
+            stockInput.value = ((isFinite(prev)?prev:0) + add).toString();
+            stockInput.dispatchEvent(new Event('input', {bubbles:true}));
+          }
+        });
+        ING_MODE = false; toggleIngresosColumn(false);
+        document.getElementById('ingActionBar').classList.add('hidden');
+        const ahora = new Date().toLocaleString('es-AR',{year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit'});
+        notify(`Ingresos aplicados el ${ahora}. Se actualizaron los stocks.`, 'success');
+      });
+    });
+  </script>
+</body>
+</html>
